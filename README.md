@@ -69,7 +69,7 @@
 
 ## 贡献
 
-发现错误或有补充？欢迎提 [Issue](https://github.com/helloianneo/claude-code-guide/issues)。
+发现错误或有补充？欢迎提 [Issue](https://github.com/helloianneo/claude-code-handbook/issues)。
 
 觉得有用？Star 一下 ⭐ 方便后续更新时收到通知。
 
@@ -81,7 +81,29 @@
 
 基于 Claude Code 2026.03 版本。
 
-**作者：** [伊恩](https://x.com/ianneo_ai) — 产品设计师，用 AI 团队打造一人公司
+---
+
+## 关于作者
+
+**Ian (伊恩)** — 产品设计师 / AI Builder
+
+GitHub 万星、Dribbble 万粉，用 AI 做好玩的东西，探索 AI + 自由。
+
+- 个站：[ianneo.xyz](https://ianneo.xyz)
+- X/Twitter：[@ianneo_ai](https://x.com/ianneo_ai)
+- GitHub：[helloianneo](https://github.com/helloianneo)
+- Design Engineer Notes 课程：[denotes.dev](https://denotes.dev)
+- Indie Builders 社群：[ianneo.xyz/ib](https://ianneo.xyz/ib)
+
+交流合作加我微信，备注来意：
+
+<p>
+  <img src="assets/ian-wechat-qr.jpg" alt="Ian 微信二维码" width="120">
+</p>
+
+扫不了就搜微信号 `ianneoxyz`。
+
+---
 
 ## License
 
