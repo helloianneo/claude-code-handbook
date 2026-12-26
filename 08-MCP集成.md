@@ -36,57 +36,49 @@ MCP 服务器和 Claude Code 之间有 4 种连接方式：
 
 ## 8.3 配置方式
 
-三种配置方式，按使用频率排序：
+MCP 服务器配置**不写在 `settings.json` 里**，而是按作用域分别放在 `.mcp.json`（项目共享）或 `~/.claude.json`（个人本地 / 全局用户级）。三种配置方式，按使用频率排序：
 
-### 项目级配置（.claude/settings.json）
+### 项目级配置（`.mcp.json`）
 
-放在项目根目录的 `.claude/settings.json` 里，只对当前项目生效。适合团队共享的 MCP 配置——比如项目专用的数据库 MCP。
+放在项目根目录的 `.mcp.json` 里，提交到 git 后团队共享——比如项目专用的数据库或文件系统 MCP。
 
 ```json
 {
   "mcpServers": {
-    "github": {
+    "filesystem": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-github"],
-      "env": {
-        "GITHUB_TOKEN": "ghp_你的token"
-      }
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/你的/项目/路径"]
     }
   }
 }
 ```
 
-4 个核心字段：
-- `type`：传输协议，绝大多数情况是 `"stdio"`
+stdio 模式常用 4 个字段：
+- `type`：传输协议，本地进程是 `"stdio"`，远程服务是 `"http"` / `"sse"`
 - `command`：启动命令，通常是 `npx` 或具体的二进制路径
 - `args`：传给启动命令的参数，数组格式
-- `env`：环境变量，放 API token 等认证信息
+- `env`：环境变量，放 API token 等认证信息（远程 `http` 模式用 `url` 和 `headers`）
 
-踩坑提醒：`env` 里的 token 会被写入文件。如果 `.claude/settings.json` 被 git 追踪，你的 token 就泄露了。两种解决方案：把 `.claude/settings.json` 加进 `.gitignore`，或者把含 token 的配置放在用户级而非项目级。
+踩坑提醒：不要把明文 token 写进提交到 git 的 `.mcp.json`。可以用 `${GITHUB_TOKEN}` 占位符读取本机环境变量，或者把含私人 token 的配置放到用户级 / 本地级 `~/.claude.json`。
 
-### 用户级配置（~/.claude/settings.json）
+### 用户级 / 本地级配置（`~/.claude.json`）
 
-格式完全一样，区别是全局生效，所有项目都能用。适合个人通用的 MCP 配置——GitHub MCP 你在所有项目里都用得到，放用户级一劳永逸。
+放在 `~/.claude.json` 顶层的 `mcpServers` 是**用户级**（所有项目通用）；放在 `projects["/项目路径"].mcpServers` 下的是**本地级**（只对你当前项目生效，不进 git）。
 
 ```json
 {
   "mcpServers": {
     "github": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-github"],
-      "env": {
-        "GITHUB_TOKEN": "ghp_你的token"
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": {
+        "Authorization": "Bearer ${GITHUB_TOKEN}"
       }
     },
     "slack": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "@anthropic/mcp-server-slack"],
-      "env": {
-        "SLACK_BOT_TOKEN": "xoxb-你的token"
-      }
+      "type": "http",
+      "url": "https://mcp.slack.com/mcp"
     }
   }
 }
@@ -94,74 +86,79 @@ MCP 服务器和 Claude Code 之间有 4 种连接方式：
 
 ### CLI 管理命令
 
-不想手动编辑 JSON？用命令行：
+不想手动编辑 JSON？用命令行（CLI 会自动写进对应的 `~/.claude.json` 或 `.mcp.json`）：
 
 ```bash
-# 添加 MCP 服务器（默认添加到用户级配置）
-claude mcp add github -- npx -y @modelcontextprotocol/server-github
+# 添加远程 HTTP MCP 服务器（默认写入 local 作用域，仅当前项目有效）
+claude mcp add --transport http github https://api.githubcopilot.com/mcp/ \
+  --header "Authorization: Bearer YOUR_GITHUB_PAT"
 
-# 添加到项目级配置
-claude mcp add github --project -- npx -y @modelcontextprotocol/server-github
+# 添加到项目级共享配置（写入项目根目录 .mcp.json）
+claude mcp add --transport stdio fs --scope project -- npx -y @modelcontextprotocol/server-filesystem .
 
-# 列出所有已配置的 MCP 服务器
+# 添加到用户级全局配置（写入 ~/.claude.json，所有项目可用）
+claude mcp add --transport http slack --scope user https://mcp.slack.com/mcp
+
+# 带环境变量添加 stdio 服务器（--env 与服务器名之间需隔开其他选项，如 --transport stdio）
+claude mcp add --env API_KEY=xxx --transport stdio myserver -- npx -y your-mcp-server
+
+# 列出所有已配置的 MCP 服务器 / 查看单个详情 / 删除
 claude mcp list
-
-# 删除
+claude mcp get github
 claude mcp remove github
-
-# 带环境变量添加
-claude mcp add github -e GITHUB_TOKEN=ghp_xxx -- npx -y @modelcontextprotocol/server-github
 ```
 
-CLI 命令的好处是不会写错 JSON 格式。手动编辑 JSON 最常见的错误是漏逗号或多逗号——CLI 帮你避免这个问题。
+CLI 命令的好处是不会写错 JSON 格式，也不会搞错文件路径。注意 stdio 模式下必须用 `--` 把 Claude Code 自身的参数（`--transport`、`--scope`、`--env`）和后面要启动的服务器命令隔开。
 
 ---
 
-## 8.4 七层配置来源
+## 8.4 配置作用域与优先级
 
-MCP 配置有 7 个来源，优先级从低到高：
+当同一个 MCP 服务器在多个地方都有定义时，优先级**从高到低**为（高优先级整条覆盖低优先级，不会合并字段）：
 
 ```
-enterprise → managed → user global → project local → dynamic → claudeai proxy → plugin
+managed / enterprise（企业托管） > local（本地项目级） > project（共享项目级） > user（用户全局级） > plugin / claude.ai 连接器
 ```
 
-| 来源 | 说明 | 你会接触到吗 |
-|------|------|-------------|
-| enterprise | 企业 IT 管控 | 除非你在大公司，否则不会 |
-| managed | 托管配置 | 同上 |
-| **user global** | ~/.claude/settings.json | **你最常用的** |
-| **project local** | .claude/settings.json | **项目级配置** |
-| dynamic | 运行时动态注册 | 很少手动操作 |
-| claudeai proxy | Claude.ai 代理 | 自动的，不用管 |
-| plugin | 插件注册 | 安装插件时自动 |
+| 来源 | 存储位置 / 说明 | 你会接触到吗 |
+|------|----------------|-------------|
+| **managed / enterprise** | 组织托管配置（最高优先级） | 除非你在大公司，否则不会 |
+| **local** | `~/.claude.json` 中当前项目条目（`claude mcp add` 默认） | **你最常用的** |
+| **project** | 项目根目录 `.mcp.json`（可提交 git 团队共享） | **团队共享配置** |
+| **user** | `~/.claude.json` 顶层 `mcpServers`（所有项目通用） | **个人全局配置** |
+| plugin / claude.ai | 插件注册或 claude.ai 账号连接器 | 装插件或同步连接器时自动 |
 
-高优先级覆盖低优先级。实操中你接触最多的是 user global 和 project local。
+实操中你接触最多的是 `local`、`project` 和 `user`。
 
-**如果同一个 MCP 服务器在 user global 和 project local 都配了，project local 的生效。** 这让你能在特定项目里覆盖全局配置——比如全局用个人 GitHub token，某个开源项目用团队 token。
+**如果同一个 MCP 服务器在 `user` 和 `project` / `local` 都配了，更具体的项目级或本地级生效。** 这让你能在特定项目里覆盖全局配置——比如全局用个人 GitHub token，某个开源项目用专用 token。
 
 ---
 
 ## 8.5 连接状态排查
 
-配好之后不一定能连上。Claude Code 启动时会尝试连接所有配置的 MCP 服务器，每个服务器有 5 种可能的状态：
+配好之后不一定能连上。在 Claude Code 内运行 `/mcp` 可以查看所有 MCP 服务器状态，每个服务器有 5 种常见状态：
 
 | 状态 | 含义 | 怎么办 |
 |------|------|--------|
 | **connected** | 正常运行 | 不用管，一切正常 |
 | **failed** | 连接失败 | 最常见的问题。见下面的排查步骤 |
-| **needs-auth** | 需要 OAuth 认证 | 按终端提示完成浏览器认证流程。通常只需要认证一次 |
+| **needs-auth** | 需要 OAuth 认证 | 在 `/mcp` 面板按提示完成浏览器认证流程。通常只需要认证一次 |
 | **pending** | 正在重连 | 等 10 秒。如果一直 pending，重启 Claude Code |
-| **disabled** | 已禁用 | 在 settings.json 中移除 `"disabled": true` 字段 |
+| **disabled** | 已禁用 | 检查 `settings.json` 中的 `disabledMcpjsonServers`（或在 `/mcp` 中重新启用） |
 
 **failed 状态排查 4 步法：**
 
-第一步：在终端手动运行 MCP 服务器的启动命令。比如 `npx -y @modelcontextprotocol/server-github`，看是不是命令本身就报错。最常见的原因是 npx 找不到包（网络问题）或 Node.js 版本不兼容（要求 18+）。
+第一步：stdio 服务器在终端手动运行启动命令（如 `npx -y @modelcontextprotocol/server-filesystem .`），看是不是命令本身报错或 Node.js 版本不兼容（要求 18+）；远程 `http` 服务器在 `/mcp` 查看返回的 HTTP 状态码（例如 401 说明 token 或权限不对）。
 
-第二步：检查 `env` 里的环境变量是否完整。GitHub MCP 没有 `GITHUB_TOKEN` 就会 failed。Slack MCP 没有 `SLACK_BOT_TOKEN` 也是。
+第二步：检查 `.mcp.json` 或 `~/.claude.json` 里的 `env` / `headers` 认证变量是否完整。
 
 第三步：检查 command 路径。如果你用的不是 npx 而是本地安装的二进制，确认路径是否正确。`which npx` 看看 npx 在哪。
 
 第四步：看 Claude Code 的日志。启动时加 `--verbose` 或者设 `verbose: true`，日志里会有 MCP 连接的详细错误信息。
+
+> **补充提醒：connected 不等于分页扫描完成**
+>
+> `connected` 只证明通道可用，不保证一次列表读取就已经翻完所有分页。做只读盘点或增量同步时，要按工具返回的分页游标/标记确认走到末页；如果中途超时或报错，应明确记为“扫描不完整”，而不是误判成“没有新增”。
 
 ---
 
@@ -173,13 +170,15 @@ MCP 工具在权限系统里的命名格式是 `mcp__<server>__<tool>`。
 
 比如 GitHub MCP 的 create_pull_request 工具 → 权限名是 `mcp__github__create_pull_request`。
 
-配置自动批准所有 GitHub 操作：
+在 `settings.json` 里配置自动批准所有 GitHub 操作：
 
 ```json
 {
-  "alwaysAllowRules": [
-    "mcp__github__*"
-  ]
+  "permissions": {
+    "allow": [
+      "mcp__github__*"
+    ]
+  }
 }
 ```
 
@@ -187,11 +186,13 @@ MCP 工具在权限系统里的命名格式是 `mcp__<server>__<tool>`。
 
 ```json
 {
-  "alwaysAllowRules": [
-    "mcp__github__get_*",
-    "mcp__github__list_*",
-    "mcp__github__search_*"
-  ]
+  "permissions": {
+    "allow": [
+      "mcp__github__get_*",
+      "mcp__github__list_*",
+      "mcp__github__search_*"
+    ]
+  }
 }
 ```
 
@@ -215,24 +216,30 @@ MCP 工具默认**延迟加载（deferred loading）**。模型在 system prompt
 
 ### 1. GitHub MCP
 
-管理 PR、Issues、代码搜索、仓库操作。开发者用 Claude Code 几乎必装。
+管理 PR、Issues、代码搜索、仓库操作。开发者用 Claude Code 几乎必装。早期的 npm 包 `@modelcontextprotocol/server-github` 已归档停更，现在推荐直接接入 GitHub 官方远程 HTTP MCP：
+
+```bash
+claude mcp add --transport http github https://api.githubcopilot.com/mcp/ \
+  --header "Authorization: Bearer YOUR_GITHUB_PAT"
+```
+
+也可以直接写进 `~/.claude.json`（或 `.mcp.json`）：
 
 ```json
 {
   "mcpServers": {
     "github": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-github"],
-      "env": {
-        "GITHUB_TOKEN": "ghp_你的token"
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": {
+        "Authorization": "Bearer ${GITHUB_TOKEN}"
       }
     }
   }
 }
 ```
 
-**GitHub Token 怎么拿：** GitHub → Settings → Developer Settings → Personal Access Tokens → Generate new token (classic)。勾选 repo、issues、pull requests 权限。
+**GitHub Token 怎么拿：** GitHub → Settings → Developer Settings → Personal Access Tokens → Fine-grained tokens，按需勾选仓库的 Issues / Pull requests / Contents 权限。
 
 典型用法：
 - "帮我创建一个 PR，标题是 XX，描述写 YY"
@@ -268,42 +275,46 @@ MCP 工具默认**延迟加载（deferred loading）**。模型在 system prompt
 
 ### 3. Slack MCP
 
-让 Claude Code 发消息到 Slack。最有用的场景：长任务跑完后自动通知你。
+让 Claude Code 发消息到 Slack。最有用的场景：长任务跑完或失败后自动通知你。推荐直接接入 Slack 官方远程 HTTP MCP（通过 OAuth 授权，早期的 `@modelcontextprotocol/server-slack` 已停更，且 npm 上不存在 `@anthropic/mcp-server-slack`）：
 
 ```json
 {
   "mcpServers": {
     "slack": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "@anthropic/mcp-server-slack"],
-      "env": {
-        "SLACK_BOT_TOKEN": "xoxb-你的token"
+      "type": "http",
+      "url": "https://mcp.slack.com/mcp",
+      "oauth": {
+        "scopes": "channels:read chat:write search:read"
       }
     }
   }
 }
 ```
 
-**Slack Bot Token 怎么拿：** Slack API 官网 → Create New App → From scratch → 添加 Bot Token Scopes（chat:write, channels:read）→ Install to Workspace → 复制 Bot User OAuth Token。
+配好后在 Claude Code 里运行 `/mcp`，按终端提示完成一次浏览器 OAuth 授权即可。
 
-配合 Hooks 的 asyncRewake 用效果极佳：
+配合 Hooks 的 `asyncRewake` 用效果极佳（注意：`asyncRewake: true` 在 hook **以退出码 `2` 退出时**才会唤醒模型，并把 stderr/stdout 传回 Claude）：
 
 ```json
 {
   "hooks": {
     "PostToolUse": [
       {
-        "if": "Bash",
-        "command": "if [ $TOOL_EXIT_CODE -eq 0 ]; then echo 'Task completed'; fi",
-        "asyncRewake": true
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "CMD=$(jq -r '.tool_input.command // empty'); if echo \"$CMD\" | grep -q 'npm run build'; then echo 'Build finished, please notify Slack' >&2; exit 2; fi",
+            "asyncRewake": true
+          }
+        ]
       }
     ]
   }
 }
 ```
 
-长任务后台跑 → 完成后 Hook 唤醒模型 → 模型调用 Slack MCP 发通知 → 你在手机上看到"XX 任务完成了"。整个流程不需要你盯着终端。
+长任务完成后 → Hook 以退出码 `2` 唤醒模型 → 模型调用 Slack MCP 发通知 → 你在手机上看到"XX 任务完成了"。整个流程不需要你盯着终端。
 
 我自己的用法是飞书 MCP（社区维护的）替代 Slack MCP。原理一样，配置格式差不多，国内用飞书更方便。
 
