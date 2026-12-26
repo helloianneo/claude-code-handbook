@@ -18,7 +18,7 @@
 1. 看拒绝信息判断是哪一层。如果提示"blocked by policy"是前两层，"requires approval"是后两层
 2. 前两层拦的没法绕——改用其他方式实现。比如 `curl | bash` 被封，就先 `curl -o script.sh url` 下载，然后单独 `bash script.sh`
 3. 第三层拦的（模型觉得危险），换一种更明确的写法。比如 `rm -rf ./temp/` 比 `rm -rf *` 更容易通过
-4. 第四层拦的，在 `alwaysAllowRules` 里加白名单。详见第 5 章
+4. 第四层拦的，在 `settings.json` 的 `permissions.allow` 里加白名单。详见第 5 章 和 附录 B
 
 ---
 
@@ -91,13 +91,13 @@
 
 **原因分析：** auto 模式不是"全部放行"。背后有 AI 分类器实时判断每个工具调用的风险。如果分类器连续判定多个操作有风险，会自动回退到更保守的模式——等于 auto 临时降级成了 default。
 
-另一种可能：你的 `alwaysAskRules` 匹配范围太广，覆盖了 auto 模式的自动批准。
+另一种可能：你的 `permissions.ask` 匹配范围太广，覆盖了 auto 模式的自动批准。
 
 **操作步骤：**
-1. 检查 `alwaysAskRules` 是否过宽。比如 `"Bash(*)"` 会匹配所有 Bash 命令——这相当于取消了 auto 模式
-2. 用 `alwaysAllowRules` 把高频且安全的操作加白：`["Read", "Glob", "Grep", "Bash(git status)", "Bash(git diff *)"]`
+1. 检查 `permissions.ask` 是否过宽。比如 `"Bash(*)"` 会匹配所有 Bash 命令——这相当于取消了 auto 模式
+2. 用 `permissions.allow` 把高频且安全的操作加白：`["Read", "Glob", "Grep", "Bash(git status)", "Bash(git diff *)"]`
 3. 如果是分类器回退，说明你的操作序列被判定为高风险。换一种更安全的实现方式，或者在一系列安全操作后再尝试
-4. 检查是否有 PreToolUse Hook 返回了非 "approved" 的结果——Hook 返回其他值等于拒绝
+4. 检查是否有 PreToolUse Hook 返回了 `permissionDecision: "deny"` 或非 0 退出码拦截了调用
 
 ---
 
@@ -126,11 +126,11 @@
 **原因分析：** 4 种常见原因：启动命令错误、依赖没安装、环境变量缺失、端口冲突。
 
 **操作步骤：**
-1. 在终端手动运行启动命令。比如 `npx -y @modelcontextprotocol/server-github`。如果报 "not found"，是 npm 包名错了或网络问题
-2. 检查 Node.js 版本。大多数 MCP 服务器要求 Node 18+。`node --version` 确认
-3. 检查 settings.json 里的 `env` 字段。GitHub MCP 必须有 `GITHUB_TOKEN`，Slack MCP 必须有 `SLACK_BOT_TOKEN`
+1. stdio 服务器在终端手动运行启动命令（如 `npx -y @modelcontextprotocol/server-filesystem .`）；远程 `http` 服务器在 `/mcp` 里查看具体失败原因（例如 401 鉴权失败）
+2. 检查 Node.js 版本。大多数 stdio MCP 服务器要求 Node 18+。`node --version` 确认
+3. 检查 `.mcp.json` 或 `~/.claude.json` 里的 `env` / `headers` 认证配置是否完整（MCP 配置不在 `settings.json` 中）
 4. 检查 JSON 格式。最常见的错误：多了逗号（最后一个键值对后面不能有逗号）、少了引号、args 不是数组格式
-5. 开 verbose 模式看详细日志：settings.json 里加 `"verbose": true`，重启 Claude Code 后看 MCP 握手过程的报错信息
+5. 开 verbose 模式看详细日志：启动时加 `--verbose` 或在 `settings.json` 里加 `"verbose": true`，重启 Claude Code 后看 MCP 握手过程的报错信息
 
 ---
 
@@ -146,22 +146,22 @@
 **操作步骤：**
 1. 确认你不是在 fork 的 Agent 里再 fork。如果需要多层并行，用 spawn 代替（spawn 创建独立上下文）
 2. 如果报"context too large"，先 `/compact` 压缩主对话再 fork
-3. 如果 fork Agent 行为异常（比如不执行修改操作），检查当前的 permissionMode。在 plan 模式下 fork 出来的 Agent 也是只读的
+3. 如果 fork Agent 行为异常（比如不执行修改操作），检查当前的权限模式（`permissions.defaultMode`）。在 plan 模式下 fork 出来的 Agent 也是只读的
 4. 给 fork Agent 的 prompt 写清楚目标——不要写"基于之前的讨论修复 bug"，要写"修复 src/auth.ts 中 validateToken 函数的空指针问题，当 token 为 null 时返回 false"
 
 ---
 
 ## 10. 权限规则不生效
 
-**现象：** 配了 `alwaysAllowRules` 但工具还是要确认。或者配了 `alwaysDenyRules` 但命令还是能执行。
+**现象：** 配了 `permissions.allow` 但工具还是要确认。或者配了 `permissions.deny` 但命令还是能执行。
 
-**原因分析：** 配置来源优先级问题。7 层来源从低到高：enterprise → managed → user global → project local → dynamic → claudeai proxy → plugin。高层的规则覆盖低层。
+**原因分析：** 常见是两个原因——写错了字段名（如把旧内部名 `alwaysAllowRules` 写到顶层，没有放进 `permissions` 对象里），或遇到配置优先级覆盖（从高到低：托管/企业级 > 命令行 > 本地项目级 `.claude/settings.local.json` > 共享项目级 `.claude/settings.json` > 用户级 `~/.claude/settings.json`）。
 
 **操作步骤：**
-1. 确认规则写在了哪个配置文件。用 `claude config list` 查看当前生效的所有配置
-2. 检查是否有高优先级来源的矛盾规则。企业级的 `alwaysDenyRules` 无法被项目级的 `alwaysAllowRules` 覆盖
+1. 确认规则写在了哪个配置文件。在对话中运行 `/status` 查看生效配置来源，运行 `/permissions` 查看当前生效的权限规则
+2. 检查是否有高优先级来源的矛盾规则。托管/企业级的 `permissions.deny` 无法被项目级或用户级的 `permissions.allow` 覆盖
 3. 检查规则格式。`"Bash(rm *)"` 和 `"Bash(rm -rf *)"` 是不同的匹配模式——前者匹配 `rm` 开头的所有命令，后者只匹配 `rm -rf` 开头的
-4. 检查 deny > ask > allow 的优先级。如果同一个操作同时匹配了 deny 和 allow，deny 生效
+4. 检查 `deny > ask > allow` 的优先级。如果同一个操作同时匹配了 `deny` 和 `allow`，`deny` 生效
 5. 修改后需要重启 Claude Code 才能生效——settings.json 的修改不是实时热加载的
 
 ---
